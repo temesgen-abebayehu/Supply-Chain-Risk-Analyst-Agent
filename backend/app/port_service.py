@@ -79,8 +79,11 @@ def ports(country_code: str, repository, timeout: int) -> list[dict]:
         raise ValueError("Select a supported country")
     cache_id = f"ports:{code}"
     cached = repository.get_trade_cache(cache_id)
-    if cached and cached.get("expires_at", datetime.min.replace(tzinfo=timezone.utc)) > datetime.now(timezone.utc):
-        return [{"facility_type": "seaport", **item} if "facility_type" not in item else item for item in cached.get("ports", [])]
+    expires_at = cached.get("expires_at") if cached else None
+    if isinstance(expires_at, datetime) and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if cached and expires_at and expires_at > datetime.now(timezone.utc):
+        return [{**item, "facility_type": item.get("facility_type") or ("dry_port" if str(item.get("id")) == "ETDIR" else "seaport")} for item in cached.get("ports", [])]
     try:
         result = _lookup(code, timeout)
     except Exception:
