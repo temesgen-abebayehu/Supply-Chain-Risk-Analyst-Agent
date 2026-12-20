@@ -10,7 +10,7 @@ def calculate_risk(order: dict, suppliers: list[dict], decisions: dict, threshol
     gap_days = round(max(0, order["lead_time_days"] + delay_days - days_cover), 1)
     revenue = round(gap_days * order["daily_sales"] * order["unit_price"], 2)
     other_suppliers = [item for item in suppliers if item.get("id") != order.get("supplier_id") and item.get("available", True)]
-    action = "Wait and monitor" if gap_days == 0 else "Expedite current supplier" if gap_days <= 4 or not other_suppliers else "Order from backup supplier"
+    action = "Monitor order" if gap_days == 0 else "Prepare a recovery plan" if not other_suppliers else "Evaluate a backup supplier"
     currency_change = 0.0
     currency_percent = 0.0
     for signal in order.get("signals", []):

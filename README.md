@@ -1,61 +1,121 @@
-# Supply Chain Risk Analyst
+# Supply Chain Risk Analyst Agent
 
-A small, clear MVP for spotting supply-chain risks before they become expensive.
+An AI-assisted supply-chain risk analyst for importers. It monitors open orders, identifies stock and disruption risk, prepares recovery plans, and performs approved follow-up actions.
+
+## User flow
+
+The application has two main pages:
+
+1. **Setup** — configure the importer, suppliers, products, and open orders once.
+2. **Agent** — review order risk, evidence, recovery plans, approvals, follow-ups, and arrival confirmations.
+
+The Agent calculates stock cover, supply gaps, revenue exposure, route timing, supplier capacity, and currency exposure. It can use weather, earthquake, news, and exchange-rate providers for live signals.
+
+Approval is always explicit. Only an approved plan can send the supplier email and create the Google Calendar follow-up.
 
 ## Run locally
 
-Install the backend dependencies, then start the FastAPI service:
+### Backend
+
+From the project root:
 
 ```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install -r backend/requirements.txt
 Copy-Item backend/.env.example .env
-# Edit .env and set MONGODB_URI to your MongoDB Atlas connection string
 python backend/run.py
 ```
 
-Then open <http://localhost:8000>.
+If PowerShell blocks activation, use Git Bash:
 
-The backend uses MongoDB Atlas, as defined in the design document. It does not silently fall back to files or in-memory data. The service pings MongoDB during startup and creates indexes for suppliers, products, orders, signals, risks, and actions.
+```bash
+source .venv/Scripts/activate
+python -m pip install -r backend/requirements.txt
+python backend/run.py
+```
 
-## Current slice
+The backend runs at <http://127.0.0.1:8000>.
 
-- Dashboard with total exposure and urgent orders
-- Risk cards with stockout date, delay, and revenue at risk
-- Expandable risk details with the calculation inputs
-- Approve, reject, or defer an action
-- Responsive layout with no dense setup text
-- Persistent supplier, order, settings, decision, and action data
-- Setup and operations API for suppliers, orders, rules, and daily runs
-- MongoDB Atlas persistence for suppliers, products, orders, signals, risks, and actions
-- Gemini option ranking with deterministic calculation fallback
-- Gmail supplier email and Google Calendar reminder after approval
-- 48-hour follow-up records through the action audit trail
+### Frontend
 
-## Backend API
+In a second terminal:
 
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| GET | `/api/overview` | Dashboard summary and calculated risks |
-| GET | `/api/suppliers` | List suppliers |
-| POST | `/api/suppliers` | Add a supplier |
-| GET | `/api/products` | List products |
-| POST | `/api/products` | Add a product |
-| GET | `/api/orders` | List orders with calculated exposure |
-| POST | `/api/orders` | Add an open order |
-| PUT | `/api/orders/{id}` | Update order values |
-| DELETE | `/api/orders/{id}` | Remove an order |
-| GET/PUT | `/api/settings` | Read or update delay rules and threshold |
-| POST | `/api/run?live=true` | Run a live daily risk check and log it; protect with `X-Scheduler-Key` when configured |
-| POST | `/api/risks/{id}/decision` | Record Approved, Rejected, or Deferred |
-| GET | `/api/actions` | Review the action audit trail |
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-The live run calls Open-Meteo, USGS, Frankfurter, and GDELT. Gemini ranks the computed options when `GEMINI_API_KEY` is configured; otherwise the code's deterministic recommendation is returned. Gmail and Calendar require Google OAuth credentials and are only called after an explicit `Approved` decision. If a signal provider is unavailable, the run completes with a warning identifying the failed provider. Use `/api/run?live=false` for an offline calculation run.
+Open <http://localhost:3000>.
+
+## Environment
+
+Copy `backend/.env.example` to `.env` and set at least:
+
+```env
+MONGODB_URI=your-mongodb-atlas-connection-string
+MONGODB_DATABASE=supply_chain_agent
+AUTH_SECRET=your-long-random-secret
+```
+
+Optional integrations:
+
+- `GEMINI_API_KEY` — Agent chat, plan explanations, and news classification.
+- `GOOGLE_CREDENTIALS_FILE` — Google OAuth client credentials.
+- `GOOGLE_TOKEN_FILE` — created after the first Google OAuth login.
+- `SCHEDULER_KEY` — protects scheduled risk-check requests.
+- `COMTRADE_API_KEY`, `WITS_API_URL`, and `WITS_API_KEY` — sourcing analysis providers.
+
+The live signal providers are Open-Meteo, USGS, Frankfurter, and GDELT. Cached results are reused during the configured signal-cache window.
+
+## Scheduled checks
+
+The backend exposes protected endpoints for an external scheduler:
+
+```text
+POST /api/run?live=true
+POST /api/followups/run
+```
+
+Send `X-Scheduler-Key` when `SCHEDULER_KEY` is configured. Locally, the risk check can also be run with:
+
+```text
+POST /api/run?live=false
+```
 
 ## Calculation model
 
 ```text
-days of cover = stock on hand / daily sales
-gap days = max(0, lead time + delay - days of cover)
-revenue at risk = gap days × daily sales × unit price
+days of stock = stock on hand / average daily sales
+action gap = max(0, transit time + disruption delay - days of stock)
+revenue at risk = action gap × average daily sales × unit price
 ```
 
+The optimizer considers supplier capacity, minimum order quantity, shipping mode, cost, budget, and normal/delayed/severe scenarios.
+
+## Validation scenarios
+
+The `test-scenarios/` directory contains ordered manual scenarios for:
+
+1. Normal order covered
+2. Recovery for an existing order
+3. Delayed order
+4. Insufficient supplier capacity
+5. Approval, email, calendar, and arrival confirmation
+6. User data isolation
+7. Currency exposure
+
+The full video walkthrough is in [VIDEO_PRESENTATION_SCRIPT.md](VIDEO_PRESENTATION_SCRIPT.md).
+
+## Project structure
+
+```text
+backend/app/       FastAPI routes, risk logic, integrations, and MongoDB repository
+backend/tests/     Backend tests
+frontend/app/      Next.js pages and Agent UI
+frontend/lib/      Frontend API client
+test-scenarios/    Manual end-to-end validation scenarios
+```
+
+The system uses MongoDB Atlas for persistence and does not silently fall back to files or in-memory storage.

@@ -11,7 +11,7 @@ from .arrival_service import due_arrival_prompts
 from .auth import create_token, hash_password, token_user_id, verify_password
 from .gemini_service import chat_about_risk, explain_plan, suggest_hs_code
 from .followup_service import process_due_followups
-from .optimizer_service import plan_document, solve_order_plan
+from .optimizer_service import OPTIMIZER_PLAN_VERSION, plan_document, solve_order_plan
 from .repository import MongoRepository
 from .port_service import countries, ports
 from .route_service import port_route
@@ -266,7 +266,9 @@ def dependency_health():
 def overview(user: dict = Depends(current_user)):
     result = all_risks(user["id"])
     threshold = configured_settings()["risk_threshold"]
-    return {"risks": result, "summary": {"orders_monitored": len(result), "orders_at_risk": sum(item.revenue_at_risk > threshold for item in result), "revenue_at_risk": sum(item.revenue_at_risk for item in result), "signals_checked": sum(len(item.signals) for item in result), "last_run": repository.latest_run()}}
+    completed = {"sent", "approved", "acknowledged", "shipped", "arrived"}
+    actionable = [item for item in result if item.workflow_status not in completed]
+    return {"risks": result, "summary": {"orders_monitored": len(result), "orders_at_risk": sum(item.revenue_at_risk > threshold for item in actionable), "revenue_at_risk": sum(item.revenue_at_risk for item in actionable), "signals_checked": sum(len(item.signals) for item in result), "last_run": repository.latest_run()}}
 
 
 @app.post("/api/agent/chat", response_model=AgentChatResponse)
@@ -285,9 +287,14 @@ def prepare_recovery(order_id: str, user: dict = Depends(current_user)):
     order = repository.get(repository.orders, order_id)
     if not order or order.get("owner_id") != user["id"]:
         raise HTTPException(404, "Order not found")
-    existing = repository.plans.find_one({"order_id": order_id, "approval_status": "pending"}, sort=[("created_at", -1)])
-    if existing:
+    existing = repository.plans.find_one({"order_id": order_id, "owner_id": user["id"], "approval_status": "pending"}, sort=[("created_at", -1)])
+    if existing and existing.get("optimizer_version") == OPTIMIZER_PLAN_VERSION:
         return repository.clean(existing)
+    approved = repository.plans.find_one({"order_id": order_id, "owner_id": user["id"], "approval_status": "approved"}, sort=[("created_at", -1)])
+    if approved:
+        if order.get("workflow_status") not in {"sent", "acknowledged", "shipped", "arrived"}:
+            repository.replace(repository.orders, order_id, {**order, "workflow_status": "sent"})
+        return repository.clean(approved)
     suppliers = [repository.clean(item) for item in repository.suppliers.find({"owner_id": user["id"], "available": True})]
     if not suppliers:
         raise HTTPException(400, "No available suppliers are configured")
@@ -307,9 +314,9 @@ def agent_decision(order_id: str, payload: AgentDecisionRequest, user: dict = De
     if not plan or plan.get("order_id") != order_id or plan.get("owner_id") != user["id"]:
         raise HTTPException(404, "Recovery plan not found for this order")
     result = decide_plan(payload.plan_id, PlanDecisionRequest(decision=payload.decision), user)
-    status = "sent" if payload.decision == "Approved" else "rejected"
+    status = "approved" if payload.decision == "Approved" else "rejected"
     repository.replace(repository.orders, order_id, {**order, "workflow_status": status})
-    return {**result, "workflow_status": status}
+    return repository.clean({**result, "workflow_status": status})
 
 
 @app.get("/api/agent/orders/{order_id}/timeline")
@@ -386,6 +393,10 @@ def update_product(product_id: str, payload: ProductCreate, user: dict = Depends
     updated = repository.replace(repository.products, product_id, {"id": product_id, "owner_id": user["id"], **payload.model_dump()})
     if not updated:
         raise HTTPException(404, "Product not found")
+    repository.orders.update_many(
+        {"product_id": product_id, "owner_id": user["id"]},
+        {"$set": {"product": payload.name}},
+    )
     return updated
 
 
@@ -571,7 +582,7 @@ def list_plans(user: dict = Depends(current_user)):
 
 @app.get("/api/plans/{plan_id}", response_model=OrderPlan)
 def get_plan(plan_id: str, user: dict = Depends(current_user)):
-    plan = repository.plans.find_one({"id": plan_id, "owner_id": user["id"]})
+    plan = repository.clean(repository.plans.find_one({"id": plan_id, "owner_id": user["id"]}))
     if not plan:
         raise HTTPException(404, "Plan not found")
     return plan
@@ -592,9 +603,13 @@ def approval_preview(plan_id: str, user: dict = Depends(current_user)):
     lines = [line for line in plan.get("order_lines", []) if line.get("supplier_id") in selected_ids]
     allocation = "\n".join(f"- Week {line['week']}: {line['quantity']} units by {line['shipping_mode']}" for line in lines)
     recipients = [supplier.get("email") for supplier in selected if supplier.get("email")]
+    recipient_details = [{"supplier": supplier.get("name"), "email": supplier.get("email")} for supplier in selected if supplier.get("email")]
+    latest_decision = repository.actions.find_one({"type": "plan_decision", "plan_id": plan_id, "owner_id": user["id"], "decision": "Approved", "status": "completed"}, sort=[("created_at", -1)])
+    calendar = latest_decision.get("calendar") if latest_decision else None
     return {
         "email": {
             "to": recipients,
+            "recipient_details": recipient_details,
             "cc": (repository.get(repository.users, user["id"]) or {}).get("email"),
             "subject": f"Order plan confirmation: {order['product']}",
             "body": f"Hello,\n\nPlease confirm the following order plan for {order['product']}:\n{allocation}\n\nPlease reply with the earliest confirmed delivery date.\n\nRegards",
@@ -604,6 +619,7 @@ def approval_preview(plan_id: str, user: dict = Depends(current_user)):
             "title": f"Follow up: {order['product']} supplier",
             "description": f"Check supplier response for {order['route']}.",
             "due_date": order.get("due_date"),
+            "scheduled_for": (calendar or {}).get("scheduled_for"),
             "created_after_approval": True,
         },
     }
@@ -633,7 +649,7 @@ def solve_plan(payload: PlanSolveRequest, user: dict = Depends(current_user)):
 
 @app.post("/api/plans/{plan_id}/explain", response_model=OrderPlan)
 def explain_order_plan(plan_id: str, user: dict = Depends(current_user)):
-    plan = repository.plans.find_one({"id": plan_id, "owner_id": user["id"]})
+    plan = repository.clean(repository.plans.find_one({"id": plan_id, "owner_id": user["id"]}))
     if not plan:
         raise HTTPException(404, "Plan not found")
     try:
@@ -647,12 +663,12 @@ def explain_order_plan(plan_id: str, user: dict = Depends(current_user)):
 
 @app.post("/api/plans/{plan_id}/decision")
 def decide_plan(plan_id: str, payload: PlanDecisionRequest, user: dict = Depends(current_user)):
-    plan = repository.plans.find_one({"id": plan_id, "owner_id": user["id"]})
+    plan = repository.clean(repository.plans.find_one({"id": plan_id, "owner_id": user["id"]}))
     if not plan:
         raise HTTPException(404, "Plan not found")
     existing = repository.actions.find_one({"type": "plan_decision", "plan_id": plan_id, "owner_id": user["id"], "decision": payload.decision, "status": "completed"})
     if existing:
-        return {"ok": True, "duplicate": True, "plan": plan, "action": repository.clean(existing)}
+        return repository.clean({"ok": True, "duplicate": True, "plan": plan, "action": repository.clean(existing)})
     update_status = {"Approved": "approved", "Rejected": "rejected", "Deferred": "deferred"}[payload.decision]
     order = repository.orders.find_one({"id": plan.get("order_id"), "owner_id": user["id"]}) if plan.get("order_id") else None
     order = normalized_order(order, user["id"]) if order else None
@@ -676,7 +692,7 @@ def decide_plan(plan_id: str, payload: PlanDecisionRequest, user: dict = Depends
         action["status"] = "completed"
     repository.replace(repository.plans, plan_id, {**plan, "approval_status": update_status})
     repository.add_action(action)
-    return {"ok": True, "plan": repository.get(repository.plans, plan_id), "action": action}
+    return repository.clean({"ok": True, "plan": repository.get(repository.plans, plan_id), "action": action})
 
 
 @app.get("/api/trade-cache/status")

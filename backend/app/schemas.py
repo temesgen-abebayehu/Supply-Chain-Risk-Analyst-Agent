@@ -118,6 +118,12 @@ class Risk(BaseModel):
     product: str
     supplier_id: str
     product_id: str | None = None
+    quantity: float = 0
+    shipping_mode: Literal["sea", "air"] | None = None
+    order_date: date | None = None
+    due_date: date | None = None
+    workflow_status: str = "open"
+    arrival_status: str = "pending"
     supplier: str
     supplier_location: str | None = None
     route: str

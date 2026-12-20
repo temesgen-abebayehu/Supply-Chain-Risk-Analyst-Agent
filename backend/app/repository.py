@@ -5,6 +5,7 @@ from typing import Any
 
 from pymongo import ASCENDING, MongoClient, ReturnDocument
 from pymongo.collection import Collection
+from bson import ObjectId
 
 
 class MongoRepository:
@@ -84,8 +85,15 @@ class MongoRepository:
     def clean(document: dict | None) -> dict | None:
         if document is None:
             return None
-        document.pop("_id", None)
-        return document
+        def sanitize(value):
+            if isinstance(value, ObjectId):
+                return str(value)
+            if isinstance(value, dict):
+                return {key: sanitize(item) for key, item in value.items() if key != "_id"}
+            if isinstance(value, list):
+                return [sanitize(item) for item in value]
+            return value
+        return sanitize(document)
 
     def list(self, collection: Collection) -> list[dict]:
         return [self.clean(item) for item in collection.find({})]

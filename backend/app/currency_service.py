@@ -34,7 +34,10 @@ def quote_rate(quote_currency: str, base_currency: str, repository, timeout: int
     today = datetime.now(timezone.utc).date().isoformat()
     cache_id = f"fx:{quote_currency}:{base_currency}:current"
     cached = repository.get_trade_cache(cache_id)
-    if cached and cached.get("rate") and cached.get("expires_at", datetime.min.replace(tzinfo=timezone.utc)) > datetime.now(timezone.utc):
+    expires_at = cached.get("expires_at") if cached else None
+    if isinstance(expires_at, datetime) and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if cached and cached.get("rate") and expires_at and expires_at > datetime.now(timezone.utc):
         current = cached
     else:
         rate, source = _fetch_rate(quote_currency, base_currency, timeout)

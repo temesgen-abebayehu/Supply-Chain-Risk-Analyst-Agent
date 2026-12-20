@@ -11,6 +11,9 @@ class OptimizerError(RuntimeError):
     pass
 
 
+OPTIMIZER_PLAN_VERSION = 2
+
+
 def _mode_data(supplier: dict, mode: str) -> tuple[float, float, float]:
     if mode == "air":
         return (float(supplier.get("air_lead_time_days", 0) or 0), float(supplier.get("air_freight_per_unit", 0) or 0), 1.0)
@@ -40,7 +43,9 @@ def _fallback(order: dict, suppliers: list[dict], horizon: int, penalty: float, 
     lead_week = _arrival_week(supplier, mode, 0, horizon)
     capacity = float(supplier.get("weekly_capacity", 0) or 0)
     maximum_available = capacity * horizon if capacity > 0 else demand
-    quantity = min(max(float(supplier.get("minimum_order_quantity", 0) or 0), math.ceil(demand)), math.floor(maximum_available))
+    existing_quantity = max(0, float(order.get("quantity", 0) or 0))
+    remaining_demand = max(0, math.ceil(demand - existing_quantity))
+    quantity = min(max(float(supplier.get("minimum_order_quantity", 0) or 0), remaining_demand) if remaining_demand else 0, math.floor(maximum_available))
     if budget and unit_cost * quantity > budget:
         quantity = max(0, math.floor(budget / unit_cost))
     lines = [{"supplier_id": supplier["id"], "supplier": supplier["name"], "week": 1, "quantity": int(quantity), "shipping_mode": mode, "unit_landed_cost": unit_cost, "total_cost": round(quantity * unit_cost, 2)}] if quantity else []
@@ -98,7 +103,10 @@ def solve_order_plan(order: dict, suppliers: list[dict], settings: dict, risk: d
     scenario_costs = {}
     weekly_demand = max(0, int(math.ceil(float(order["daily_sales"]) * 7)))
     initial_stock = int(math.floor(float(order.get("stock", 0))))
-    required_units = max(0, weekly_demand * horizon - initial_stock)
+    existing_supplier = next((supplier for supplier in available if supplier.get("id") == order.get("supplier_id")), None)
+    existing_mode = order.get("shipping_mode") or "sea"
+    existing_quantity = max(0, int(math.floor(float(order.get("quantity", 0) or 0))))
+    required_units = max(0, weekly_demand * horizon - initial_stock - existing_quantity)
     if required_units:
         model.Add(total_units >= required_units)
     for supplier in available:
@@ -109,6 +117,7 @@ def solve_order_plan(order: dict, suppliers: list[dict], settings: dict, risk: d
     for scenario, delay in scenarios.items():
         inventory = initial_stock
         shortages = []
+        existing_arrival_week = _arrival_week(existing_supplier, existing_mode, delay, horizon) if existing_supplier and existing_quantity else None
         for week in range(1, horizon + 1):
             arrivals = []
             for (supplier_id, mode, order_week), variable in variables.items():
@@ -117,7 +126,8 @@ def solve_order_plan(order: dict, suppliers: list[dict], settings: dict, risk: d
             shortage = model.NewIntVar(0, max_quantity * horizon, f"short_{scenario}_{week}")
             inventory_var = model.NewIntVar(0, max_quantity * horizon + initial_stock, f"inventory_{scenario}_{week}")
             balance = model.NewIntVar(-weekly_demand, max_quantity * horizon + initial_stock, f"balance_{scenario}_{week}")
-            model.Add(balance == inventory + sum(arrivals) - weekly_demand)
+            existing_arrivals = existing_quantity if existing_arrival_week == week else 0
+            model.Add(balance == inventory + existing_arrivals + sum(arrivals) - weekly_demand)
             model.AddMaxEquality(inventory_var, [balance, 0])
             model.AddMaxEquality(shortage, [-balance, 0])
             inventory = inventory_var
@@ -150,4 +160,4 @@ def solve_order_plan(order: dict, suppliers: list[dict], settings: dict, risk: d
 
 
 def plan_document(order_id: str, result: dict) -> dict:
-    return {"id": f"plan-{uuid4().hex[:8]}", "order_id": order_id, "created_at": datetime.now(timezone.utc), "approval_status": "pending", **result}
+    return {"id": f"plan-{uuid4().hex[:8]}", "order_id": order_id, "created_at": datetime.now(timezone.utc), "approval_status": "pending", "optimizer_version": OPTIMIZER_PLAN_VERSION, **result}

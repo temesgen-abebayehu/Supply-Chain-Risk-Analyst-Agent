@@ -70,7 +70,7 @@ def create_calendar_reminder(order: dict, risk: dict, credentials_file: str, tok
     start = datetime.now(timezone.utc) + timedelta(days=2)
     event = {"summary": f"Follow up: {order['product']} supplier", "description": f"Check supplier response for {order['route']}. Expected stockout: {risk['stockout_date']}", "start": {"dateTime": start.isoformat()}, "end": {"dateTime": (start + timedelta(minutes=30)).isoformat()}}
     created = build("calendar", "v3", credentials=credentials(credentials_file, token_file)).events().insert(calendarId="primary", body=event).execute()
-    return {"provider": "Google Calendar", "event_id": created.get("id"), "created_at": datetime.now(timezone.utc).isoformat()}
+    return {"provider": "Google Calendar", "event_id": created.get("id"), "created_at": datetime.now(timezone.utc).isoformat(), "scheduled_for": start.isoformat()}
 
 
 def check_supplier_reply(supplier: dict, sent_at: str, credentials_file: str, token_file: str) -> bool:
