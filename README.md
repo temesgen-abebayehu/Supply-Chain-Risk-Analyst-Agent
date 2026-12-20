@@ -94,20 +94,6 @@ revenue at risk = action gap × average daily sales × unit price
 
 The optimizer considers supplier capacity, minimum order quantity, shipping mode, cost, budget, and normal/delayed/severe scenarios.
 
-## Validation scenarios
-
-The `test-scenarios/` directory contains ordered manual scenarios for:
-
-1. Normal order covered
-2. Recovery for an existing order
-3. Delayed order
-4. Insufficient supplier capacity
-5. Approval, email, calendar, and arrival confirmation
-6. User data isolation
-7. Currency exposure
-
-The full video walkthrough is in [VIDEO_PRESENTATION_SCRIPT.md](VIDEO_PRESENTATION_SCRIPT.md).
-
 ## Project structure
 
 ```text
@@ -117,5 +103,3 @@ frontend/app/      Next.js pages and Agent UI
 frontend/lib/      Frontend API client
 test-scenarios/    Manual end-to-end validation scenarios
 ```
-
-The system uses MongoDB Atlas for persistence and does not silently fall back to files or in-memory storage.
