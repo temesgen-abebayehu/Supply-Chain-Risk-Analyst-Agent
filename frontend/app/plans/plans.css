@@ -1,0 +1,2 @@
+.plan-summary{grid-template-columns:repeat(4,1fr)}.summary-danger,.scenario-danger{color:var(--red)!important}@media(max-width:900px){.plan-summary{grid-template-columns:repeat(2,1fr)}}
+.explanation-source{display:none}

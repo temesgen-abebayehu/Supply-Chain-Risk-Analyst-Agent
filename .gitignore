@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.tmp
+.pytest_cache/
+frontend/node_modules/
+frontend/.next/
+credentials.json
+token.json
+client_secret*.json
+*.log
