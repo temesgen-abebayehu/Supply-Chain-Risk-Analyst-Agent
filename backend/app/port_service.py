@@ -73,6 +73,31 @@ def _lookup(country_code: str, timeout: int) -> list[dict]:
     return result
 
 
+def _lookup_country_location(country_code: str, timeout: int) -> list[dict]:
+    country_name = next(name for code, name in COUNTRIES if code == country_code)
+    query = quote(country_name)
+    url = f"https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes={country_code.lower()}&q={query}"
+    request = Request(url, headers={"User-Agent": "SupplyChainRiskAnalyst/1.0 (country routing estimate)"})
+    with urlopen(request, timeout=timeout) as response:
+        rows = json.loads(response.read().decode("utf-8"))
+    if not rows:
+        return []
+    row = rows[0]
+    try:
+        latitude = float(row["lat"])
+        longitude = float(row["lon"])
+    except (KeyError, TypeError, ValueError):
+        return []
+    return [{
+        "id": f"{country_code}COUNTRY",
+        "name": f"{country_name} (country location)",
+        "facility_type": "country_location",
+        "latitude": latitude,
+        "longitude": longitude,
+        "routing_estimate": True,
+    }]
+
+
 def ports(country_code: str, repository, timeout: int) -> list[dict]:
     code = country_code.upper().strip()
     if not any(item[0] == code for item in COUNTRIES):
@@ -90,6 +115,11 @@ def ports(country_code: str, repository, timeout: int) -> list[dict]:
         result = []
     if not result:
         result = FALLBACK_PORTS.get(code, [])
+    if not result:
+        try:
+            result = _lookup_country_location(code, timeout)
+        except Exception:
+            result = []
     if not result:
         return []
     repository.save_trade_cache({"id": cache_id, "source": "OpenStreetMap Nominatim", "ports": result, "expires_at": datetime.now(timezone.utc) + timedelta(days=30)})
