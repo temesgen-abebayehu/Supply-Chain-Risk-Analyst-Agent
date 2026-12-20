@@ -5,3 +5,4 @@
 .setup-location-form .primary-button{font-size:0}.setup-location-form .primary-button::after{content:"Save";font-size:13px}
 .setup-location-form .destination-preview{grid-column:1/-1;order:5}.setup-location-form .form-actions{order:6}
 .currency-exposure{display:grid;grid-template-columns:1.1fr 1.4fr 1fr;gap:18px;align-items:center;margin:6px 0 18px;padding:16px 18px;background:#fff;border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow)}.currency-exposure div{display:grid;gap:3px}.currency-exposure strong{font-size:14px}.currency-exposure small{grid-column:1/-1;color:var(--muted);font-size:11px}.currency-up{color:var(--red)}.currency-down{color:var(--green)}@media(max-width:700px){.currency-exposure{grid-template-columns:1fr 1fr}.currency-exposure small{grid-column:1/-1}}
+.field-help{color:var(--muted);font-size:11px;font-weight:400;margin-top:-2px}
